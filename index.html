@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400&family=Spline+Sans+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/style.css?v=0.2.0">
+<link rel="stylesheet" href="css/style.css?v=0.3.0">
 </head>
 <body>
 <div class="wrap">
@@ -44,9 +44,19 @@
   This browser can’t open USB serial ports. Use <strong>Chrome</strong> or <strong>Edge</strong> on a laptop or desktop. <strong>Try without hardware</strong> works anywhere.
 </div>
 
+<div class="identrow" data-presenter="hide">
+  <span class="inline" title="The bridge only passes on frames that start with the magic byte and come from this node. 0 = any node.">Filter:</span>
+  <label class="inline" for="identMagic">magic byte</label>
+  <input id="identMagic" class="identin" value="0xA5" spellcheck="false" autocomplete="off">
+  <label class="inline" for="identNode">node ID</label>
+  <input id="identNode" class="identin" value="1" spellcheck="false" autocomplete="off" title="0 = any node">
+  <span id="identline" class="inline"></span>
+  <span id="filterstat" class="inline warn"></span>
+</div>
+
 <div class="grid2">
   <div class="panel" data-presenter="hero">
-    <h2>Distance over time</h2>
+    <h2><span class="vname">distance</span> over time</h2>
     <canvas id="chart" width="620" height="170"></canvas>
     <div class="distwrap"><div id="distbar"></div></div>
   </div>
@@ -56,8 +66,9 @@
     <div class="k" id="distcm">waiting…</div>
     <div style="margin-top:10px" class="k">raw echo: <span id="echo">—</span> µs</div>
     <div id="payhex">—</div>
-    <p class="tag" style="margin-top:8px">The highlighted bytes are the distance field — the number on the air.</p>
-    <div id="dropout" hidden>No echo — sensor blocked or out of range. The chart holds rather than drawing a false zero.</div>
+    <p class="tag" style="margin-top:8px">The highlighted bytes are the <span class="vname">distance</span> field — the number on the air. Low byte first:</p>
+    <div id="bytemath" class="bytemath">—</div>
+    <div id="dropout" hidden>No echo — sensor blocked or out of range. The line breaks (red tick) rather than drawing a false zero.</div>
   </div>
 </div>
 
@@ -74,10 +85,10 @@
 </div>
 
 <div class="termpanel" data-presenter="hide">
-  <div class="termbar"><span class="dots"><i></i><i></i><i></i></span><span>serial log · 115200 8N1</span></div>
+  <div class="termbar"><span class="dots"><i></i><i></i><i></i></span><span>serial log · 115200 8N1 · page → bridge: MAGIC &lt;n&gt; · NODE &lt;n&gt; · CFG?</span></div>
   <div id="log"></div>
   <div class="logbar">
-    <input id="logcmd" placeholder="Line sent to the bridge (ignored in simulator)">
+    <input id="logcmd" placeholder="e.g. NODE 0 — accept any node · CFG?" autocomplete="off" spellcheck="false">
     <button id="logsend" class="small">Send</button>
   </div>
 </div>
@@ -164,7 +175,7 @@
     <li>USB-C data cables (not charge-only).</li>
   </ul>
   <p class="tag">Swappable sensor: the firmware’s <code>read_sensor()</code> can return a photoresistor, pot, or TMP36
-    reading instead — the payload and page don’t change.</p>
+    reading instead. The payload doesn’t change; set <code>VALUE_NAME</code>, <code>VALUE_UNITS</code> and <code>VALUE_MAX</code> in the bridge firmware and the page relabels itself.</p>
 
   <h3>Things that bite</h3>
   <ul>
@@ -193,14 +204,14 @@
     <div class="step"><b>4. Connect</b><p>Back on the instrument, click <b>Connect bridge</b> and pick the bridge’s port. Or skip all of this: <b>Try without hardware</b> runs the page against a simulator.</p></div>
   </div>
 
-  <div class="note">
-    <strong>The sensor board also needs one library.</strong> The sensor firmware imports <code>adafruit_hcsr04</code>, which this page can’t install. Once, per sensor board: download the
-    <a href="https://circuitpython.org/libraries" target="_blank" rel="noopener">CircuitPython library bundle</a> for your CircuitPython version, and put
-    <code>adafruit_hcsr04.mpy</code> into the board’s <code>lib/</code> folder with Thonny (File → Open → CircuitPython device shows the filesystem; drag the file into <code>lib/</code>) or the
-    <a href="https://code.circuitpython.org/" target="_blank" rel="noopener">CircuitPython web editor</a>. The bridge needs nothing extra.
-  </div>
-
   <div class="panel fwpanel">
+    <div class="fwrow identrow">
+      <label class="inline" for="fwMagic">Install with magic byte</label>
+      <input id="fwMagic" class="identin" value="0xA5" spellcheck="false" autocomplete="off">
+      <label class="inline" for="fwNode">sensor node ID</label>
+      <input id="fwNode" class="identin" value="1" spellcheck="false" autocomplete="off">
+      <span class="tag">Same as the instrument’s filter. Neither board needs a library.</span>
+    </div>
     <div class="fwrow">
       <button id="fwInstallBridge" class="primary">Install bridge</button>
       <button id="fwInstallSensor" class="primary">Install sensor</button>
@@ -226,12 +237,12 @@
   <details>
     <summary>Doing it by hand instead</summary>
     <ul>
-      <li><strong>Thonny:</strong> Tools → Options → Interpreter → <em>CircuitPython (generic)</em>, pick the port, open <code>firmware/bridge/code.py</code> or <code>firmware/sensor/code.py</code>, then File → Save as… → <em>CircuitPython device</em>, name it <code>code.py</code>. For the sensor board, also copy <code>adafruit_hcsr04.mpy</code> into <code>lib/</code>.</li>
+      <li><strong>Thonny:</strong> Tools → Options → Interpreter → <em>CircuitPython (generic)</em>, pick the port, open <code>firmware/bridge/code.py</code> or <code>firmware/sensor/code.py</code>, then File → Save as… → <em>CircuitPython device</em>, name it <code>code.py</code>. Set <code>MAGIC</code> and <code>NODE_ID</code> at the top of each to the kit’s values. No libraries needed.</li>
       <li><strong>CircuitPython from a terminal:</strong> <code>pip install esptool</code>, then <code>esptool.py --chip esp32c3 --port COMn erase_flash</code> and <code>esptool.py --chip esp32c3 --port COMn write_flash 0x0 adafruit-circuitpython-seeed_xiao_esp32c3-en_US-&lt;version&gt;.bin</code>.</li>
       <li>The REPL exchange the page uses is written out in <a href="https://github.com/interactive-hardware-interfacing/telemetry-demo/blob/main/PROTOCOL.md">PROTOCOL.md</a>.</li>
     </ul>
   </details>
-  <p class="tag">Swapping sensors? Edit <code>read_sensor()</code> in the sensor <code>code.py</code> to return <code>(raw, value_mm)</code> — the payload and page stay the same.</p>
+  <p class="tag">Swapping sensors? Edit <code>read_sensor()</code> in the sensor <code>code.py</code> to return <code>(raw, value)</code>, then set <code>VALUE_NAME</code> / <code>VALUE_UNITS</code> / <code>VALUE_MAX</code> in the bridge <code>code.py</code>. The payload stays the same and the page takes its labels from the bridge.</p>
 </section>
 
 <!-- ================= ABOUT ================= -->
@@ -283,7 +294,7 @@
 </section>
 
 <footer>
-  Wireless Telemetry v0.2.0 · Last updated 2026-11-06 · Part of
+  Wireless Telemetry v0.3.0 · Last updated 2026-11-27 · Part of
   <a href="https://interactive-hardware-interfacing.github.io/">Interactive Hardware Interfacing</a>.
   Works in Chrome and Edge via Web Serial.
   <a href="https://github.com/interactive-hardware-interfacing/telemetry-demo/blob/main/LICENSE">GPL-2.0</a>, except
@@ -292,6 +303,6 @@
 </footer>
 
 </div>
-<script type="module" src="js/app.js?v=0.2.0"></script>
+<script type="module" src="js/app.js?v=0.3.0"></script>
 </body>
 </html>

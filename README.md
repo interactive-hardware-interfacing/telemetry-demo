@@ -22,10 +22,12 @@ Self-contained — copies nothing from the other demos at runtime.
 
 - **Bridge** — XIAO C3 into the laptop; runs [`firmware/bridge/code.py`](firmware/bridge/code.py).
 - **Sensor** — XIAO C3 with an HC-SR04 on a level shifter (the HC-SR04 is 5 V);
-  runs [`firmware/sensor/code.py`](firmware/sensor/code.py), needs
-  `adafruit_hcsr04.mpy` in `lib/`.
+  runs [`firmware/sensor/code.py`](firmware/sensor/code.py). No libraries:
+  it times the echo pulse itself with CircuitPython's built-in `pulseio`.
 
-The sensor is swappable — see `read_sensor()`. Wiring (including the level
+The sensor is swappable: change `read_sensor()` in the sensor firmware, and
+`VALUE_NAME` / `VALUE_UNITS` / `VALUE_MAX` in the bridge firmware so the page
+labels it. Wiring (including the level
 shifter) is in [`wiring/`](wiring/); the payload is in [`PROTOCOL.md`](PROTOCOL.md).
 
 ## Putting the firmware on a board
@@ -36,10 +38,10 @@ The page does it. Open the **Firmware** tab, plug in a XIAO ESP32-C3, click
 `CIRCUITPY` drive, so this is the only USB path), verifies size and CRC32 on
 the board, reboots it, and waits for the firmware's first line.
 
-The sensor board also needs `adafruit_hcsr04.mpy` in its `lib/` folder, which
-the page cannot install: copy it once from the
-[CircuitPython library bundle](https://circuitpython.org/libraries) with
-Thonny or the CircuitPython web editor. The bridge needs nothing extra.
+Both files are installed with the page's **magic byte** and **node ID** (the
+first byte of every frame, and the sender's id). On the instrument the same two
+values are the bridge's filter: frames that don't match are ignored and
+counted. Neither board needs a library.
 
 A board that has never run CircuitPython needs it installed once: download
 the `.bin` for the XIAO ESP32-C3 from

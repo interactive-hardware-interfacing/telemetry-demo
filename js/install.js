@@ -19,12 +19,12 @@ import { ReplDevice } from './device/repl-device.js';
 
 const FIRMWARE = { bridge: 'firmware/bridge/code.py', sensor: 'firmware/sensor/code.py' };
 // What each role prints first after boot. The bridge speaks line-JSON; the
-// sensor prints a plain ready line (or an ImportError if lib/ is missing).
+// sensor prints a plain ready line (or a traceback if something is wrong).
 const BOOT_LINE = { bridge: /\{"t":"hello"/, sensor: /sensor node ready|ImportError|Traceback/ };
 const EXPECT_BOARD = /xiao_esp32c3/i;
 
 /**
- * @param {object} ui   { installBridge, installSensor, status, bar, log, noRepl, cpFile, cpLoad, cpName, cpFlash }
+ * @param {object} ui   { ident, installBridge, installSensor, status, bar, log, noRepl, cpFile, cpLoad, cpName, cpFlash }
  * @param {object} opts { releaseSerial: () => Promise<void> }   closes the instrument's own port first
  */
 export function initInstall(ui, { releaseSerial = async () => {} } = {}) {
@@ -59,7 +59,14 @@ export function initInstall(ui, { releaseSerial = async () => {} } = {}) {
       phase(`fetching ${path}`);
       const r = await fetch(path, { cache: 'no-cache' });
       if (!r.ok) throw new Error(`could not fetch ${path} (${r.status})`);
-      const text = await r.text();
+      let text = await r.text();
+      // Bake the page's magic byte (and node ID, where the file has one) into the file.
+      if (ui.ident) {
+        const hasNode = /^NODE_ID\s*=/m.test(text);
+        text = ui.ident.patchFirmware(text, { nodeId: hasNode });
+        log('set ' + (hasNode ? ui.ident.describe() : ui.ident.describe().split(',')[0]), 'ok');
+      }
+      if (ui.patch) text = ui.patch(role, text, log);
       log(`${path}: ${text.length} bytes`);
 
       phase('choose the board\'s port in the chooser');
@@ -100,8 +107,8 @@ export function initInstall(ui, { releaseSerial = async () => {} } = {}) {
         }
       } else {
         if (/ImportError|Traceback/.test(boot)) {
-          phase(/adafruit_hcsr04/.test(boot)
-            ? 'code.py is on the board, but adafruit_hcsr04 is missing from lib/. Add the library (see the note above), then press RESET.'
+          phase(/pulseio|Pin D3|in use/i.test(boot)
+            ? 'code.py is on the board but could not open the ECHO pin (D3). Check the wiring, then press RESET.'
             : 'code.py is on the board but crashed at boot. Check the boot output above.', 'warn');
         } else if (/sensor node ready/.test(boot)) {
           phase('Done. This board is the sensor. Wire the HC-SR04 as shown on the Hardware tab and power it from a USB bank.', 'ok');

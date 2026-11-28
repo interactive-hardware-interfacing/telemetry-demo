@@ -240,3 +240,15 @@ progress#fwBar { width: 100%; height: 6px; margin-top: 12px; accent-color: var(-
 
 body.presenter .bignum { font-size: 96px; }
 body.presenter #payhex { font-size: 20px; }
+
+/* ---- packet identity (magic byte / node ID) ---- */
+.identrow { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; margin: 10px 0; }
+.identin { width: 72px; font-family: var(--mono); text-align: center; text-transform: none; }
+.identin.bad { outline: 2px solid var(--err); }
+#identline { font-size: 13px; } #identline.warn { color: var(--warn); }
+.bytemath { font-family: var(--mono); font-size: 13px; line-height: 1.7; color: var(--muted); margin-top: 4px; }
+.bytemath b { color: var(--text); }
+.inline.warn { color: var(--warn); font-size: 13px; }
+
+/* the hidden attribute always wins over a display rule */
+[hidden] { display: none !important; }

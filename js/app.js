@@ -8,8 +8,12 @@
  *  - a bytes->number panel: the raw payload hex with the distance bytes
  *    highlighted, right next to the big decoded number, so the link between
  *    "the bytes on the air" and "the value" is explicit.
- * A dropout (sensor blocked / out of range) flatlines and flags, rather than
- * drawing a false zero.
+ * A dropout (sensor blocked / out of range) breaks the line and flags, rather
+ * than drawing a false zero.
+ *
+ * The chart's range follows the readings (up to the bridge's VALUE_MAX), and
+ * the labels come from the bridge's hello, so a swapped sensor is labelled
+ * by changing three constants in the bridge firmware.
  */
 
 import { Bridge, FIELD_MAP } from './bridge.js';
@@ -18,6 +22,7 @@ import { initViews } from './views.js';
 import { initInstall } from './install.js';
 import { initPresenter } from './presenter.js';
 import { CaptureLogger, bindLogPanel } from './logger.js';
+import { createIdent, hex2 } from './ident.js';
 
 const $ = s => document.querySelector(s);
 const logEl = $('#log');
@@ -25,7 +30,28 @@ function log(t) { logEl.textContent += t; if (logEl.textContent.length > 20000) 
 function cssVar(n) { return getComputedStyle(document.documentElement).getPropertyValue(n).trim(); }
 
 let bridge = null, simulated = false;
-const MAX_MM = 450;              // chart ceiling
+// What the value is, from the bridge's hello/cfg (defaults: the HC-SR04).
+let VALUE = { name: 'distance', units: 'mm', max: 4000 };
+let chartMax = 500;              // chart ceiling: follows the data, in 500-unit steps
+
+// ---- packet identity / bridge filter ----
+const ident = createIdent('telemetry-demo', { anyNode: true });
+ident.bind($('#identMagic'), $('#identNode'));
+ident.bind($('#fwMagic'), $('#fwNode'));
+ident.onChange(async () => {
+  if (!bridge) return;
+  try { await ident.sendToBridge(bridge); log(`→ MAGIC ${ident.get().magic} / NODE ${ident.get().node}\n`); } catch (e) { log('[error] ' + e.message + '\n'); }
+});
+let ignored0 = null, overflow0 = null;
+function applyCfg(o) {
+  if (o.magic != null) $('#identline').textContent = `bridge accepts magic ${hex2(o.magic)}, ${o.node ? 'node ' + o.node : 'any node'}`;
+  if (o.value) {
+    VALUE = { ...VALUE, ...o.value };
+    document.querySelectorAll('.vname').forEach(el => { el.textContent = VALUE.name; });
+    document.querySelectorAll('.vunits').forEach(el => { el.textContent = VALUE.units; });
+    drawChart();
+  }
+}
 let lastValid = null;            // last good distance for the flatline hold
 
 // ---- line chart ----
@@ -44,11 +70,15 @@ new ResizeObserver(() => drawChart()).observe(chart);
 function drawChart() {
   const { W, H } = fitCanvas(chart, cctx);
   cctx.clearRect(0, 0, W, H);
+  // Range follows the readings on screen, so walking away doesn't pin the line to the top.
+  const top = Math.max(0, ...data.filter(v => v != null));
+  chartMax = Math.min(Math.max(500, Math.ceil(top * 1.1 / 500) * 500), Math.max(500, VALUE.max));
+  const MAX_MM = chartMax, step = MAX_MM > 2000 ? 500 : MAX_MM > 1000 ? 250 : 100;
   cctx.strokeStyle = cssVar('--grid'); cctx.fillStyle = cssVar('--muted'); cctx.font = '11px system-ui, sans-serif';
-  for (let mm = 0; mm <= MAX_MM; mm += 100) {
+  for (let mm = 0; mm <= MAX_MM; mm += step) {
     const y = H - mm / MAX_MM * H;
     cctx.globalAlpha = 0.5; cctx.beginPath(); cctx.moveTo(0, y); cctx.lineTo(W, y); cctx.stroke(); cctx.globalAlpha = 1;
-    cctx.fillText(mm + ' mm', 4, y - 2);
+    cctx.fillText(mm + ' ' + VALUE.units, 4, y - 2);
   }
   // draw segments; break the line on dropouts (null)
   cctx.strokeStyle = cssVar('--accent'); cctx.lineWidth = 1.5;
@@ -72,7 +102,7 @@ function drawChart() {
 // ---- moving bar ("hand") ----
 const barEl = $('#distbar');
 function drawBar(mm, valid) {
-  const pct = mm == null ? 0 : Math.min(100, mm / MAX_MM * 100);
+  const pct = mm == null ? 0 : Math.min(100, mm / chartMax * 100);
   barEl.style.width = pct + '%';
   barEl.style.background = valid ? cssVar('--accent') : cssVar('--err');
 }
@@ -89,17 +119,46 @@ function renderBytes(hexStr, highlightKey) {
   }).join('');
 }
 
+// The bytes -> number step written out: little-endian u16, low byte first.
+const u16 = (hexStr, off) => ({ lo: hexStr.substr(off * 2, 2), hi: hexStr.substr(off * 2 + 2, 2), v: parseInt(hexStr.substr(off * 2 + 2, 2) + hexStr.substr(off * 2, 2), 16) });
+function renderMath(hexStr) {
+  const d = u16(hexStr, 10), e = u16(hexStr, 8);
+  const distLine = d.v === 0xffff
+    ? `bytes 10–11: <b>${d.lo} ${d.hi}</b> → 0x${(d.hi + d.lo).toUpperCase()} = 65535, the “no echo” marker`
+    : `bytes 10–11: <b>${d.lo} ${d.hi}</b> → swap (little-endian) → 0x${(d.hi + d.lo).toUpperCase()} → <b>${d.v}</b> ${VALUE.units}`;
+  const echoLine = `bytes 8–9: <b>${e.lo} ${e.hi}</b> → 0x${(e.hi + e.lo).toUpperCase()} → ${e.v} µs` +
+    (e.v && VALUE.name === 'distance' ? ` × 0.1715 mm/µs = ${Math.round(e.v * 0.1715)} mm` : '');
+  $('#bytemath').innerHTML = distLine + '<br>' + echoLine;
+}
+
 // ---- stats + link ----
 function setLink(up) { const el = $('#link'); el.textContent = up ? 'LINK UP' : 'LINK LOST'; el.className = up ? 'ok' : 'bad'; }
 
 function onLine(obj) {
-  if (obj.t === 'hello') { log(`[bridge] channel ${obj.channel}${obj.simulated ? ' (sim)' : ''}\n`); return; }
+  if (obj.t === 'hello') {
+    log(`[bridge] channel ${obj.channel}, proto ${obj.proto ?? 1}${obj.simulated ? ' (sim)' : ''}\n`);
+    if (!(obj.proto >= 2)) log('[warn] older bridge firmware (no magic/node filter). Reinstall it from the Firmware tab.\n');
+    applyCfg(obj);
+    const v = ident.get();
+    if (obj.magic != null && (obj.magic !== v.magic || obj.node !== v.node)) ident.sendToBridge(bridge).catch(() => {});
+    return;
+  }
+  if (obj.t === 'cfg') { applyCfg(obj); return; }
+  if (obj.t === 'error') { log(`[bridge error] ${obj.msg}\n`); return; }
+  if (obj.t === 'stats') {
+    if (ignored0 == null) { ignored0 = obj.ignored; overflow0 = obj.overflow; }
+    const ig = obj.ignored - ignored0, ov = obj.overflow - overflow0;
+    const el = $('#filterstat');
+    el.textContent = ig || ov ? `${ig ? ig + ' frames ignored (other magic byte, node or type)' : ''}${ig && ov ? ' · ' : ''}${ov ? ov + ' lost to a full bridge buffer' : ''}` : '';
+    return;
+  }
   if (obj.t === 'idle') { setLink(false); return; }
   if (obj.t !== 'pkt') return;
   setLink(true);
 
   const f = obj.fields || {};
-  const valid = f.valid !== false && f.dist_mm != null;
+  const badCrc = obj.crc_ok === false;
+  const valid = !badCrc && f.valid !== false && f.dist_mm != null;
   const mm = valid ? f.dist_mm : null;
 
   data.push(mm); dataCount++; while (data.length > MAXPTS) data.shift();
@@ -110,19 +169,20 @@ function onLine(obj) {
 
   // big decoded number + raw bytes with the distance field highlighted
   $('#distnum').textContent = valid ? mm : '—';
-  $('#distcm').textContent = valid ? (mm / 10).toFixed(1) + ' cm' : 'no echo';
+  $('#distcm').textContent = valid ? (VALUE.units === 'mm' ? (mm / 10).toFixed(1) + ' cm' : VALUE.units) : badCrc ? 'bad CRC, ignored' : 'no echo';
   $('#echo').textContent = f.echo_us ?? '—';
   $('#distnum').classList.toggle('bad', !valid);
-  if (obj.hex) renderBytes(obj.hex, 'dist_mm');
+  if (obj.hex) { renderBytes(obj.hex, 'dist_mm'); renderMath(obj.hex); }
   $('#dropout').hidden = valid;
 }
 
 // ---- controls ----
-function setStatus(t, c) { if (!c && logger.recording) logger.stop(); paintLog(logger); $('#status').textContent = t; $('#status').className = c ? 'ok' : ''; $('#connect').disabled = c; $('#sim').disabled = c; $('#disconnect').disabled = !c; }
+function setStatus(t, c) { if (!c && logger.recording) logger.stop(); paintLog(logger); $('#status').textContent = t; $('#status').className = c ? 'ok' : ''; $('#connect').disabled = c; $('#sim').disabled = c; $('#disconnect').disabled = !c; if (!c) $('#identline').textContent = ''; }
 
 async function start(useSim) {
   simulated = useSim;
-  bridge = useSim ? new SimBridge() : new Bridge();
+  bridge = useSim ? new SimBridge(ident.get()) : new Bridge();
+  ignored0 = overflow0 = null; $('#filterstat').textContent = '';
   bridge.onLine = onLine;
   bridge.onRaw = t => { if (!useSim) log(t); };
   bridge.onClose = e => { log(`\n[closed] ${e?.message || ''}\n`); setStatus('Disconnected', false); setLink(false); bridge = null; };
@@ -130,6 +190,8 @@ async function start(useSim) {
     log(useSim ? '[sim] starting\n' : '[serial] requesting port\n');
     await bridge.connect();
     setStatus(useSim ? 'Simulator running' : 'Bridge connected', true);
+    // A bridge that was already running never says hello: send the filter and ask for the rest.
+    await ident.sendToBridge(bridge);
   } catch (e) { log(`[error] ${e.message}\n`); setStatus(e.message, false); bridge = null; }
 }
 async function stop() { if (bridge) { try { await bridge.disconnect(); } catch {} } bridge = null; setStatus('Not connected', false); setLink(false); log('[disconnected]\n'); }
@@ -137,11 +199,14 @@ async function stop() { if (bridge) { try { await bridge.disconnect(); } catch {
 $('#connect').addEventListener('click', () => start(false));
 $('#sim').addEventListener('click', () => start(true));
 $('#disconnect').addEventListener('click', stop);
-$('#logsend').addEventListener('click', async () => {
+async function sendRaw() {
   const cmd = $('#logcmd').value.trim(); if (!cmd) return;
-  if (simulated || !bridge) { log('(no command sent)\n'); return; }
+  if (!bridge) { log('(not connected)\n'); return; }
+  $('#logcmd').value = '';
   try { await bridge.send(cmd); log('→ ' + cmd + '\n'); } catch (e) { log('[error] ' + e.message + '\n'); }
-});
+}
+$('#logsend').addEventListener('click', sendRaw);
+$('#logcmd').addEventListener('keydown', e => { if (e.key === 'Enter') sendRaw(); });
 
 // ---- doc views + firmware install ----
 initViews(
@@ -150,6 +215,7 @@ initViews(
   [...document.querySelectorAll('nav a[data-view]')],
 );
 initInstall({
+  ident,
   installBridge: $('#fwInstallBridge'), installSensor: $('#fwInstallSensor'), status: $('#fwStatus'), bar: $('#fwBar'), log: $('#fwLog'), noRepl: $('#fwNoRepl'),
   cpFile: $('#cpFile'), cpLoad: $('#cpLoad'), cpName: $('#cpName'), cpFlash: $('#cpFlash'),
 }, { releaseSerial: async () => { if (bridge && !simulated) await stop(); } });

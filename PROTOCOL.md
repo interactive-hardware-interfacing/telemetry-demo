@@ -7,9 +7,31 @@ Everything the page needs is defined here.
 ## Link
 
 - USB serial (native USB Serial/JTAG on the XIAO C3), **115200 baud, 8N1**.
-- The bridge is **print-only**: it emits lines, it doesn't require commands.
-  The page may send text lines (the serial-log box); the firmware ignores them.
-- Both boards pin **Wi-Fi channel 6**.
+- The bridge prints line-JSON and accepts a few one-line commands (below).
+- Both boards pin **Wi-Fi channel 6**. If pinning fails a board prints a
+  `warning: could not pin channel …` line (not JSON; the page logs it).
+
+## Magic byte, node ID and the bridge's filter
+
+Every frame starts with the kit's **magic byte** (default `0xA5`) and names
+its sender in byte 2 (**node ID**, default 1). The Firmware tab writes both
+into the `MAGIC = …` / `NODE_ID = …` lines of each file. The bridge passes on
+only frames with its magic byte, its node ID (0 = any) and msg_type 0x30;
+the rest are counted in `stats.ignored`. It is a "is this frame ours?" check,
+not security.
+
+## Page → bridge commands
+
+One per line:
+
+```
+MAGIC <0-255>     accept frames whose byte 0 is this
+NODE <0-255>      ... and whose byte 2 is this; 0 = any node
+CFG?              repeat the current settings (a `cfg` line)
+```
+
+A bridge that was already running when the page connects never sends its
+`hello`, so the page sends `MAGIC` and `NODE` right after connecting.
 
 ## Bridge → page: line-JSON
 
@@ -19,8 +41,23 @@ until the newline arrives; lines that aren't valid JSON are skipped.
 
 ### `hello` — once at startup
 ```json
-{"t":"hello","role":"bridge","proto":1,"channel":6}
+{"t":"hello","role":"bridge","proto":2,"channel":6,"magic":165,"node":1,
+ "value":{"name":"distance","units":"mm","max":4000}}
 ```
+`value` is what the page labels the reading and how high its chart may go
+(`VALUE_NAME`, `VALUE_UNITS`, `VALUE_MAX` in the bridge firmware). Change them
+when you swap the sensor.
+
+### `cfg` — answer to MAGIC / NODE / CFG?
+Same fields as `hello`, with `"t":"cfg"`.
+
+### `stats` — every 2 s
+```json
+{"t":"stats","ignored":0,"overflow":0}
+```
+- `ignored` — frames that failed the filter (since boot).
+- `overflow` — frames dropped because the bridge's receive buffer was full
+  (`espnow.ESPNow.read_failure`). They show up as gaps, but they're not radio loss.
 
 ### `pkt` — one per received ESP-NOW packet
 ```json
@@ -28,13 +65,15 @@ until the newline arrives; lines that aren't valid JSON are skipped.
  "len":16,"hex":"a501...","crc_ok":true,"ms":987654,
  "fields":{"echo_us":1160,"dist_mm":200,"valid":true},"gap":0}
 ```
-- `seq` — sequence number from the payload (or `null` if undecodable).
+Only frames that pass the filter are sent.
+
+- `seq` — sequence number from the payload.
 - `mac` — sender MAC, hex, no separators.
 - `rssi` — radio RSSI in **dBm**, from the ESP-NOW packet metadata.
 - `len` / `hex` — payload length and the full raw payload as hex. The page
   highlights the `dist_mm` bytes in this string.
 - `crc_ok` — did the payload's CRC32 check out.
-- `ms` — ms since the sender booted.
+- `ms` — the **bridge's** clock (ms since it booted) when the frame arrived.
 - `gap` — packets missing since the last one (seq delta − 1).
 - `fields` — the decoded payload (below).
 
@@ -49,13 +88,13 @@ freezing.
 
 | Off | Len | Field      | Type | Notes                                      |
 |-----|-----|------------|------|--------------------------------------------|
-| 0   | 1   | `magic`    | u8   | 0xA5                                       |
+| 0   | 1   | `magic`    | u8   | kit magic byte, default 0xA5               |
 | 1   | 1   | `version`  | u8   | 0x01                                       |
 | 2   | 1   | `node_id`  | u8   | sender id                                  |
 | 3   | 1   | `msg_type` | u8   | 0x30 = telemetry                           |
 | 4   | 4   | `seq`      | u32  | sequence number                            |
-| 8   | 2   | `echo_us`  | u16  | raw echo time, microseconds; 0 on no-echo  |
-| 10  | 2   | `dist_mm`  | u16  | distance in mm; **0xFFFF = no echo**       |
+| 8   | 2   | `echo_us`  | u16  | echo pulse width measured with `pulseio`, µs; 0 on no-echo |
+| 10  | 2   | `dist_mm`  | u16  | `echo_us × 0.1715` (343 m/s, halved), mm; **0xFFFF = no echo** |
 | 12  | 4   | `crc32`    | u32  | CRC32 (zlib) of bytes 0..11                |
 
 The bridge emits `fields.echo_us`, `fields.dist_mm` (null when no echo), and
@@ -96,14 +135,15 @@ It is CircuitPython's raw REPL, the exchange Thonny and mpremote use:
 | soft reboot | `\x04` at the friendly prompt | boot output until the role's first line (15 s max) |
 
 The page sends `firmware/bridge/code.py` or `firmware/sensor/code.py`,
-whichever role was clicked. The write is `f=open('code.py','wb')`, then one
+whichever role was clicked, with its `MAGIC = …` and `NODE_ID = …` lines set
+to the page's values. The write is `f=open('code.py','wb')`, then one
 `f.write(b'…')` per 384-byte chunk, `f.close()`, then the board prints
 `os.stat` size and `binascii.crc32` of the file read back in 512-byte pieces.
 Both must match what was sent.
 
 After the reboot the bridge is expected to print its `{"t":"hello"}` line;
-the sensor prints `sensor node ready on channel 6`, or an `ImportError` if
-`adafruit_hcsr04` is missing from `lib/` (the page says which).
+the sensor prints `sensor node ready on channel 6, magic 0xA5 node 1`, or a
+traceback (for example if D3 can't be opened for `pulseio`).
 
 A bare board (no REPL answers) gets CircuitPython first through
 `flasher/` — the ROM bootloader protocol, handled by esptool-js.

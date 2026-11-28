@@ -27,7 +27,7 @@ Runs `../firmware/bridge/code.py`.
 | Antenna       | u.FL                | Whip               | Clip on firmly                               |
 | Board power   | USB-C               | USB bank           | Portable                                     |
 
-Runs `../firmware/sensor/code.py`. Needs `adafruit_hcsr04.mpy` in `lib/`.
+Runs `../firmware/sensor/code.py`. No libraries; it times ECHO with `pulseio`.
 
 ## Notes
 
