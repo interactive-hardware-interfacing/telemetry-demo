@@ -21,7 +21,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4.4.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
         with:
           node-version: 22
       - name: Modules parse, imports and element ids resolve, nothing loads from another site
@@ -41,7 +41,7 @@ jobs:
         run: python -m py_compile firmware/*/code.py
       - name: Bridge and senders together (CircuitPython modules and ESP-NOW mocked)
         run: python tests/firmware_test.py
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4.4.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
         with:
           node-version: 22
       - name: Installer write/verify/swap against a stand-in board (old code.py survives a failed write)
