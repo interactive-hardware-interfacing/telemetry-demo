@@ -1,5 +1,5 @@
 // repl-link.js — the CircuitPython raw-REPL protocol over a Link.
-// SPDX-License-Identifier: GPL-2.0-only
+// SPDX-License-Identifier: GPL-3.0-only
 //
 // This is what Thonny and mpremote do, made explicit (PROTOCOL.md, "Installing").
 // Copied from fox-bench (same author, same licence); the C3 quirks it handles were

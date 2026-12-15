@@ -8,8 +8,13 @@ Everything the page needs is defined here.
 
 - USB serial (native USB Serial/JTAG on the XIAO C3), **115200 baud, 8N1**.
 - The bridge prints line-JSON and accepts a few one-line commands (below).
-- Both boards pin **Wi-Fi channel 6**. If pinning fails a board prints a
-  `warning: could not pin channel …` line (not JSON; the page logs it).
+- Both boards pin **Wi-Fi channel 6** by starting a soft access point on it
+  (`telemetry-tx` on the sensor, `telemetry-br` on the bridge). With
+  `AP_PASSWORD` set (8–63 characters) the AP is WPA2; with `AP_PASSWORD = ""`
+  it is open. The Firmware tab writes a random password unless you untick
+  its box, which is there for demonstrating an open network on purpose.
+- If pinning fails a board prints a `warning: could not pin channel …` line
+  (not JSON; the page logs it).
 
 ## Magic byte, node ID and the bridge's filter
 
@@ -42,8 +47,10 @@ until the newline arrives; lines that aren't valid JSON are skipped.
 ### `hello` — once at startup
 ```json
 {"t":"hello","role":"bridge","proto":2,"channel":6,"magic":165,"node":1,
- "value":{"name":"distance","units":"mm","max":4000}}
+ "ap":"wpa2","value":{"name":"distance","units":"mm","max":4000}}
 ```
+`ap` is how the bridge's channel-pinning access point came up: `"wpa2"`,
+`"open"`, or `"none"` if it could not start. The page warns on `"open"`.
 `value` is what the page labels the reading and how high its chart may go
 (`VALUE_NAME`, `VALUE_UNITS`, `VALUE_MAX` in the bridge firmware). Change them
 when you swap the sensor.
@@ -63,9 +70,11 @@ Same fields as `hello`, with `"t":"cfg"`.
 ```json
 {"t":"pkt","seq":1234,"mac":"7c9ebda10f20","rssi":-42,
  "len":16,"hex":"a501...","crc_ok":true,"ms":987654,
- "fields":{"echo_us":1160,"dist_mm":200,"valid":true},"gap":0}
+ "fields":{"node_id":1,"seq":1234,"echo_us":1160,"dist_mm":200,"valid":true},"gap":0}
 ```
-Only frames that pass the filter are sent.
+Only frames that pass the filter are sent. A frame whose CRC fails is still
+sent (with `crc_ok: false`, so the page can show it and ignore its value),
+but its `seq` is not trusted: it does not move the gap count.
 
 - `seq` — sequence number from the payload.
 - `mac` — sender MAC, hex, no separators.
@@ -74,8 +83,11 @@ Only frames that pass the filter are sent.
   highlights the `dist_mm` bytes in this string.
 - `crc_ok` — did the payload's CRC32 check out.
 - `ms` — the **bridge's** clock (ms since it booted) when the frame arrived.
-- `gap` — packets missing since the last one (seq delta − 1).
-- `fields` — the decoded payload (below).
+- `gap` — packets missing since the last good-CRC one (seq delta − 1; 0 on
+  the first packet, after a MAGIC/NODE change, after a jump of more than
+  1000 such as a sensor reboot, and on a bad-CRC frame).
+- `fields` — the decoded payload (below): `node_id`, `seq`, `echo_us`,
+  `dist_mm`, `valid`.
 
 ### `idle` — heartbeat when nothing arrives
 ```json
@@ -103,8 +115,9 @@ The bridge emits `fields.echo_us`, `fields.dist_mm` (null when no echo), and
 ## The "bytes → number" link
 
 `echo_us` and `dist_mm` are the **same measurement**: the HC-SR04 produces the
-echo time, and distance is `echo_us / 58` cm (the fixed speed-of-sound
-constant the sensor library uses). The page highlights the `dist_mm` bytes
+echo time, and the sensor firmware works out distance as
+`echo_us × 0.1715` mm (343 m/s, halved for the round trip; the same as
+`echo_us / 58.3` cm, close to the `/ 58` rule of thumb in HC-SR04 datasheets). The page highlights the `dist_mm` bytes
 (offset 10, 2 bytes) in the raw payload next to the decoded number, so the
 "these bytes are that number" point is literal.
 
@@ -136,14 +149,23 @@ It is CircuitPython's raw REPL, the exchange Thonny and mpremote use:
 
 The page sends `firmware/bridge/code.py` or `firmware/sensor/code.py`,
 whichever role was clicked, with its `MAGIC = …` and `NODE_ID = …` lines set
-to the page's values. The write is `f=open('code.py','wb')`, then one
-`f.write(b'…')` per 384-byte chunk, `f.close()`, then the board prints
-`os.stat` size and `binascii.crc32` of the file read back in 512-byte pieces.
-Both must match what was sent.
+to the page's values, and its `AP_PASSWORD = …` line set to the Firmware tab's
+Wi-Fi choice. The write never leaves a half-written `code.py`:
+
+1. `f=open('code.py.tmp','wb')`, one `f.write(b'…')` per 384-byte chunk, `f.close()`;
+2. the board prints `os.stat` size and `binascii.crc32` of `code.py.tmp`,
+   read back in 512-byte pieces; both must match what was sent;
+3. only then `os.remove('code.py')` and `os.rename('code.py.tmp', 'code.py')`
+   (FAT cannot rename over a file), and the size and CRC are checked again.
+
+If any step fails the page closes and removes `code.py.tmp` and the old
+`code.py` keeps running.
 
 After the reboot the bridge is expected to print its `{"t":"hello"}` line;
-the sensor prints `sensor node ready on channel 6, magic 0xA5 node 1`, or a
+the sensor prints `sensor node ready on channel 6, magic 0xA5 node 1, wifi ap wpa2`, or a
 traceback (for example if D3 can't be opened for `pulseio`).
 
 A bare board (no REPL answers) gets CircuitPython first through
-`flasher/` — the ROM bootloader protocol, handled by esptool-js.
+`flasher/` — the ROM bootloader protocol, handled by the vendored esptool-js
+(never a CDN copy). The page asks before flashing, because it erases the
+whole board.

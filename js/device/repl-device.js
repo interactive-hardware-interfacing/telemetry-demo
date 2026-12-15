@@ -1,12 +1,14 @@
 // repl-device.js — put a file on a CircuitPython board through its raw REPL.
-// SPDX-License-Identifier: GPL-2.0-only
+// SPDX-License-Identifier: GPL-3.0-only
 //
 // The XIAO ESP32-C3 has no CIRCUITPY drive (no native USB), so the REPL is the
 // only way to touch its filesystem from a laptop. This is the path Thonny and
 // mpremote use, made explicit: interrupt code.py, enter raw mode, run Python
 // that opens the file and writes it in bytes-literal chunks, then have the
 // board report the file's size and CRC32 so a truncated or corrupted write is
-// caught before anyone trusts it. Copied from fox-bench and trimmed to what a
+// caught before anyone trusts it. The new file is written next to the old one
+// (code.py.tmp) and only renamed over it once verified, so an interrupted
+// install leaves the previous code.py working. Copied from fox-bench and trimmed to what a
 // demo needs: identify, write, verify, reboot.
 import { ReplLink } from './repl-link.js';
 
@@ -60,19 +62,38 @@ export class ReplDevice {
     return out;
   }
 
-  /** Write bytes to `path`, then have the board report size and CRC32; throws if either differs. */
-  async writeBytes(path, bytes) { return this._run(() => this._writeBytes(path, bytes)); }
+  /**
+   * Write bytes to `path` without ever leaving a half-written file there: write
+   * `path`.tmp, have the board report its size and CRC32, and only then replace
+   * `path` with it (FAT cannot rename over a file, so: remove, rename) and
+   * verify once more. Throws if anything differs; the old file is untouched
+   * unless the final swap itself fails.
+   */
+  async writeBytes(path, bytes, onProgress) { return this._run(() => this._writeBytes(path, bytes, onProgress)); }
   async _writeBytes(path, bytes, onProgress = () => {}) {
-    await this._exec(`f=open(${JSON.stringify(path)},'wb')`);
-    for (let i = 0; i < bytes.length; i += WRITE_CHUNK) {
-      await this.repl.exec(`f.write(${pyBytesLiteral(bytes.subarray(i, i + WRITE_CHUNK))})`);
-      onProgress(Math.min(1, (i + WRITE_CHUNK) / bytes.length));
-    }
-    await this.repl.exec('f.close()');
-    const { size, crc } = await this._verify(path);
+    const tmp = path + '.tmp', P = JSON.stringify(path), T = JSON.stringify(tmp);
     const want = crc32(bytes);
-    if (size !== bytes.length) throw new Error(`${path}: sent ${bytes.length} bytes, board reports ${size} — the write was truncated; try again`);
-    if (crc !== want) throw new Error(`${path}: CRC mismatch after write (board ${crc.toString(16)}, sent ${want.toString(16)}) — try again; if it repeats, suspect the cable or the board's flash`);
+    const check = ({ size, crc }, name) => {
+      if (size !== bytes.length) throw new Error(`${name}: sent ${bytes.length} bytes, board reports ${size} — the write was cut short or garbled; try again`);
+      if (crc !== want) throw new Error(`${name}: CRC mismatch after write (board ${crc.toString(16)}, sent ${want.toString(16)}) — try again; if it repeats, suspect the cable or the board's flash`);
+    };
+    try {
+      await this._exec(`f=open(${T},'wb')`);
+      for (let i = 0; i < bytes.length; i += WRITE_CHUNK) {
+        await this.repl.exec(`f.write(${pyBytesLiteral(bytes.subarray(i, i + WRITE_CHUNK))})`);
+        onProgress(Math.min(1, (i + WRITE_CHUNK) / bytes.length));
+      }
+      await this.repl.exec('f.close()');
+      check(await this._verify(tmp), tmp);
+    } catch (e) {
+      // Leave `path` as it was; tidy up the partial temp file if the board still answers.
+      try { await this.repl.exec(`import os\ntry:\n f.close()\nexcept Exception:\n pass\ntry:\n os.remove(${T})\nexcept OSError:\n pass\n`, { soft: true, timeout: 3000 }); } catch {}
+      this.log(`${path} left unchanged`, 'warn');
+      throw e;
+    }
+    // The swap: the only step that touches `path`.
+    await this.repl.exec(`import os\ntry:\n os.remove(${P})\nexcept OSError:\n pass\nos.rename(${T},${P})\n`);
+    check(await this._verify(path), path);
     this.log(`wrote ${path} (${bytes.length} B, crc ${want.toString(16)}) — verified`, 'ok');
   }
   async writeText(path, text, onProgress) { return this._run(() => this._writeBytes(path, this.enc.encode(text), onProgress)); }

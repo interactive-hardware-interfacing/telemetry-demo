@@ -16,7 +16,11 @@
  * reads the first byte of a frame knows the magic.
  *
  * Values live in localStorage per demo, and every bound input pair (the
- * instrument's and the Firmware tab's) stays in step.
+ * instrument's and the Firmware tab's) stays in step. localStorage is shared
+ * by every page on this origin (all of the org's GitHub Pages demos), so what
+ * comes back from it is validated like user input: anything that is not an
+ * integer 0..255 falls back to the default. patchFirmware checks again before
+ * a value goes into code.py.
  */
 
 const DEFAULTS = { magic: 0xa5, node: 1 };
@@ -32,6 +36,16 @@ export function parseByte(s, { hexDefault = true } = {}) {
   return n != null && n >= 0 && n <= 255 ? n : null;
 }
 export const hex2 = n => '0x' + n.toString(16).toUpperCase().padStart(2, '0');
+/** True for an integer 0..255 (a number, not a numeric string). */
+export const isByte = n => Number.isInteger(n) && n >= 0 && n <= 255;
+
+/** Stored settings → { magic, node }, each validated; bad or missing values become the defaults. */
+export function sanitizeIdent(raw, { anyNode = false } = {}) {
+  const o = raw && typeof raw === 'object' ? raw : {};
+  const magic = isByte(o.magic) ? o.magic : DEFAULTS.magic;
+  const node = isByte(o.node) && (o.node >= 1 || anyNode) ? o.node : DEFAULTS.node;
+  return { magic, node };
+}
 
 /**
  * @param {string} prefix  localStorage key prefix (the demo's name)
@@ -41,8 +55,9 @@ export const hex2 = n => '0x' + n.toString(16).toUpperCase().padStart(2, '0');
  */
 export function createIdent(prefix, { node = true, anyNode = false } = {}) {
   const key = prefix + ':ident';
-  let v = { ...DEFAULTS };
-  try { Object.assign(v, JSON.parse(localStorage.getItem(key) || '{}')); } catch {}
+  let stored = null;
+  try { stored = JSON.parse(localStorage.getItem(key) || 'null'); } catch {}
+  let v = sanitizeIdent(stored, { anyNode });
   const pairs = [], listeners = [];
 
   function paint() {
@@ -52,7 +67,7 @@ export function createIdent(prefix, { node = true, anyNode = false } = {}) {
     }
   }
   function set(next) {
-    v = { ...v, ...next };
+    v = sanitizeIdent({ ...v, ...next }, { anyNode });
     try { localStorage.setItem(key, JSON.stringify(v)); } catch {}
     paint();
     for (const f of listeners) f(get());
@@ -81,11 +96,14 @@ export function createIdent(prefix, { node = true, anyNode = false } = {}) {
     },
     /** Rewrite the MAGIC (and NODE_ID) lines of a firmware file. Throws if a line is missing. */
     patchFirmware(text, { nodeId = node } = {}) {
-      let out = text.replace(/^MAGIC\s*=\s*\S+/m, `MAGIC = ${hex2(v.magic)}`);
-      if (!/^MAGIC = 0x[0-9A-F]{2}/m.test(out)) throw new Error('could not find the MAGIC line in the firmware');
+      // Only integers 0..255 ever reach code.py, whatever localStorage held.
+      if (!isByte(v.magic) || !isByte(v.node)) throw new Error('magic byte / node ID must be 0-255');
+      const magicLine = `MAGIC = ${hex2(v.magic)}`, nodeLine = `NODE_ID = ${v.node}`;
+      if (!/^MAGIC\s*=\s*\S+/m.test(text)) throw new Error('could not find the MAGIC line in the firmware');
+      let out = text.replace(/^MAGIC\s*=\s*\S+/m, () => magicLine);
       if (nodeId) {
-        out = out.replace(/^NODE_ID\s*=\s*\S+/m, `NODE_ID = ${v.node}`);
-        if (!new RegExp(`^NODE_ID = ${v.node}\\b`, 'm').test(out)) throw new Error('could not find the NODE_ID line in the firmware');
+        if (!/^NODE_ID\s*=\s*\S+/m.test(out)) throw new Error('could not find the NODE_ID line in the firmware');
+        out = out.replace(/^NODE_ID\s*=\s*\S+/m, () => nodeLine);
       }
       return out;
     },

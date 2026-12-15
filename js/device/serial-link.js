@@ -1,5 +1,5 @@
 // serial-link.js — Web Serial implementation of Link.
-// SPDX-License-Identifier: GPL-2.0-only
+// SPDX-License-Identifier: GPL-3.0-only
 //
 // No USB filter: the XIAO ESP32-C3 enumerates as Espressif's USB-JTAG/serial
 // (303a:1001) under CircuitPython and as the ROM bootloader on the same IDs,

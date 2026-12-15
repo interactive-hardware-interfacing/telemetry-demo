@@ -95,6 +95,7 @@ class Board:
         self.pins = pins            # pin name -> callable() -> bool (input level)
         self.outputs = {}
         self.error = None
+        self.ap = None              # what start_ap() was called with
         src = open(path).read()
         if patch:
             src = patch(src)
@@ -246,8 +247,17 @@ class _Radio:
     def mac_address(self):
         return cur().mac
 
-    def start_ap(self, ssid, password="", *, channel=1, **k):
-        cur().channel = channel
+    def start_ap(self, ssid, password="", *, channel=1, authmode=(), max_connections=4):
+        # What CircuitPython checks: a password is 8-63 characters, and a WPA
+        # authmode needs one.
+        if password and not 8 <= len(password) <= 63:
+            raise ValueError("password length must be 8-63")
+        if authmode and AuthMode.OPEN not in authmode and not password:
+            raise ValueError("authmode needs a password")
+        b = cur()
+        b.channel = channel
+        b.ap = {"ssid": ssid, "password": password, "authmode": tuple(authmode),
+                "open": not password}
 
     def stop_ap(self):
         pass
@@ -262,6 +272,10 @@ class _Radio:
         if q < 8 or q > 84:
             return                 # what esp_wifi_set_max_tx_power does: refuse, error ignored
         self._tx = q / 4
+
+
+class AuthMode:
+    OPEN, WEP, WPA, WPA2, WPA3, PSK, ENTERPRISE = range(7)
 
 
 class _Pin:
@@ -360,7 +374,7 @@ def install():
     builtins.print = _print
     time.sleep = _sleep
     m = types.ModuleType
-    wifi = m("wifi"); wifi.radio = _Radio()
+    wifi = m("wifi"); wifi.radio = _Radio(); wifi.AuthMode = AuthMode
     espnow = m("espnow"); espnow.ESPNow = ESPNow; espnow.Peer = Peer
     board = m("board")
     for n in ["D0", "D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8", "D9", "D10", "LED", "A0", "A1", "A2"]:

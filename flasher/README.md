@@ -3,9 +3,11 @@
 A self-contained component that puts a CircuitPython `.bin` onto an ESP32
 family board from the browser over Web Serial. It is **licensed separately
 from the rest of this repository, under the Apache License 2.0** (`LICENSE`,
-`NOTICE`), because it bundles Espressif's esptool-js, which is Apache-2.0 and
-cannot be shipped inside a GPL-2.0-only tree. The page loads it as an ES
-module; nothing in here depends on anything outside this directory.
+`NOTICE`), the same licence as the Espressif esptool-js it bundles, so the
+component can be copied into other projects whatever their licence. The rest
+of this repository is GPL-3.0, which can include Apache-2.0 code. The page
+loads it as an ES module; nothing in here depends on anything outside this
+directory, and it only ever loads its own vendored copy of esptool-js (no CDN).
 
 It is a copy of the same component in
 [fox-bench](https://github.com/LC-Linkous/fox-bench); each repository keeps

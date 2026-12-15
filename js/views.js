@@ -7,7 +7,8 @@
  * and shows that one section in its place, with a "Back to instrument" button;
  * the URL hash (#hardware, #firmware, #about) follows so a link can be shared
  * and the browser's back button works. Nothing is torn down on a switch: the
- * simulator, decoder and sidetone keep running underneath.
+ * simulator or the bridge connection, the chart and the data log keep running
+ * underneath.
  */
 
 /**

@@ -245,6 +245,11 @@ body.presenter #payhex { font-size: 20px; }
 .identrow { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; margin: 10px 0; }
 .identin { width: 72px; font-family: var(--mono); text-align: center; text-transform: none; }
 .identin.bad { outline: 2px solid var(--err); }
+.aprow { margin-top: 10px; }
+.appass { width: 15em; font-family: var(--mono); }
+.appass.bad { outline: 2px solid var(--err); }
+.apnote { font-size: 14px; }
+.apnote.warn { border-color: var(--err); }
 #identline { font-size: 13px; } #identline.warn { color: var(--warn); }
 .bytemath { font-family: var(--mono); font-size: 13px; line-height: 1.7; color: var(--muted); margin-top: 4px; }
 .bytemath b { color: var(--text); }

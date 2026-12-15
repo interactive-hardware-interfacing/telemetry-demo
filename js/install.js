@@ -24,7 +24,7 @@ const BOOT_LINE = { bridge: /\{"t":"hello"/, sensor: /sensor node ready|ImportEr
 const EXPECT_BOARD = /xiao_esp32c3/i;
 
 /**
- * @param {object} ui   { ident, installBridge, installSensor, status, bar, log, noRepl, cpFile, cpLoad, cpName, cpFlash }
+ * @param {object} ui   { ident, ap, installBridge, installSensor, status, bar, log, noRepl, cpFile, cpLoad, cpName, cpFlash }
  * @param {object} opts { releaseSerial: () => Promise<void> }   closes the instrument's own port first
  */
 export function initInstall(ui, { releaseSerial = async () => {} } = {}) {
@@ -66,6 +66,11 @@ export function initInstall(ui, { releaseSerial = async () => {} } = {}) {
         text = ui.ident.patchFirmware(text, { nodeId: hasNode });
         log('set ' + (hasNode ? ui.ident.describe() : ui.ident.describe().split(',')[0]), 'ok');
       }
+      // The channel-pinning access point: WPA2 with a password, or open on purpose.
+      if (ui.ap) {
+        text = ui.ap.patch(text);
+        log(ui.ap.describe(), ui.ap.secure ? 'ok' : 'warn');
+      }
       if (ui.patch) text = ui.patch(role, text, log);
       log(`${path}: ${text.length} bytes`);
 
@@ -88,7 +93,7 @@ export function initInstall(ui, { releaseSerial = async () => {} } = {}) {
       log(`board ${id.boardId} · CircuitPython ${id.cpVersion} · uid ${id.uid}`, 'ok');
       if (!EXPECT_BOARD.test(id.boardId)) log(`note: this firmware is written for the XIAO ESP32-C3; the board reports "${id.boardId}". Pins may differ.`, 'warn');
 
-      phase(`writing code.py (${role} role)…`);
+      phase(`writing code.py (${role} role)… the old one stays until the new copy is verified`);
       progress(0);
       await dev.writeText('code.py', text, progress);
       progress(null);
@@ -101,6 +106,7 @@ export function initInstall(ui, { releaseSerial = async () => {} } = {}) {
           let got = '';
           try { got = JSON.parse(hello[0]).role || ''; } catch {}
           if (got && got !== 'bridge') log(`note: the board reported role "${got}", expected "bridge"`, 'warn');
+          if (/"ap":"open"/.test(hello[0])) log('this bridge broadcasts an OPEN access point (telemetry-br)', 'warn');
           phase('Done. This board is the bridge. Leave it plugged in, go back to the instrument and click Connect bridge.', 'ok');
         } else {
           phase('code.py written and verified, but no hello line was seen within 15 s. Check the boot output above for a Python error.', 'warn');
@@ -149,6 +155,7 @@ export function initInstall(ui, { releaseSerial = async () => {} } = {}) {
   });
   ui.cpFlash.addEventListener('click', async () => {
     if (busy || !image?.bytes) return;
+    if (!confirm('Flash CircuitPython ERASES THE WHOLE BOARD: any code.py, files and settings on it are lost.\n\nContinue?')) { log('flash cancelled; nothing was erased', 'dim'); return; }
     setBusy(true); progress(null);
     try {
       await releaseSerial();

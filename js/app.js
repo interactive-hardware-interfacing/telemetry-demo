@@ -23,6 +23,7 @@ import { initInstall } from './install.js';
 import { initPresenter } from './presenter.js';
 import { CaptureLogger, bindLogPanel } from './logger.js';
 import { createIdent, hex2 } from './ident.js';
+import { createApSetting } from './wifi-ap.js';
 
 const $ = s => document.querySelector(s);
 const logEl = $('#log');
@@ -43,10 +44,23 @@ ident.onChange(async () => {
   try { await ident.sendToBridge(bridge); log(`→ MAGIC ${ident.get().magic} / NODE ${ident.get().node}\n`); } catch (e) { log('[error] ' + e.message + '\n'); }
 });
 let ignored0 = null, overflow0 = null;
+// Everything below arrives over serial from whatever port was picked, so it is
+// checked like user input and only ever reaches the page as text, never HTML.
+const shortText = (v, fallback) => typeof v === 'string' && v.trim() ? v.trim().slice(0, 24) : fallback;
+const isByte = n => Number.isInteger(n) && n >= 0 && n <= 255;
+function cleanValue(v) {
+  if (!v || typeof v !== 'object') return VALUE;
+  const max = Number(v.max);
+  return { name: shortText(v.name, VALUE.name), units: shortText(v.units, VALUE.units), max: Number.isFinite(max) && max > 0 ? Math.min(max, 1e6) : VALUE.max };
+}
 function applyCfg(o) {
-  if (o.magic != null) $('#identline').textContent = `bridge accepts magic ${hex2(o.magic)}, ${o.node ? 'node ' + o.node : 'any node'}`;
+  const line = $('#identline');
+  if (isByte(o.magic)) {
+    line.textContent = `bridge accepts magic ${hex2(o.magic)}, ${isByte(o.node) && o.node ? 'node ' + o.node : 'any node'}` + (o.ap === 'open' ? ' · its Wi-Fi AP is OPEN' : '');
+    line.classList.toggle('warn', o.ap === 'open');
+  }
   if (o.value) {
-    VALUE = { ...VALUE, ...o.value };
+    VALUE = cleanValue(o.value);
     document.querySelectorAll('.vname').forEach(el => { el.textContent = VALUE.name; });
     document.querySelectorAll('.vunits').forEach(el => { el.textContent = VALUE.units; });
     drawChart();
@@ -108,15 +122,18 @@ function drawBar(mm, valid) {
 }
 
 // ---- bytes->number panel ----
+// Built from DOM nodes and textContent: `hex` and the units come over serial.
 const hexEl = $('#payhex');
+const isPayloadHex = h => typeof h === 'string' && /^(?:[0-9a-f]{2}){16}$/i.test(h);
+function el(tag, text, cls) { const e = document.createElement(tag); if (cls) e.className = cls; e.textContent = text; return e; }
 function renderBytes(hexStr, highlightKey) {
-  const bytes = [];
-  for (let i = 0; i < hexStr.length; i += 2) bytes.push(hexStr.slice(i, i + 2));
   const fm = FIELD_MAP.find(f => f.key === highlightKey);
-  hexEl.innerHTML = bytes.map((h, i) => {
+  const spans = [];
+  for (let i = 0; i < hexStr.length / 2; i++) {
     const inField = fm && i >= fm.off && i < fm.off + fm.len;
-    return `<span class="hb${inField ? ' hot' : ''}">${h}</span>`;
-  }).join('');
+    spans.push(el('span', hexStr.slice(i * 2, i * 2 + 2), 'hb' + (inField ? ' hot' : '')));
+  }
+  hexEl.replaceChildren(...spans);
 }
 
 // The bytes -> number step written out: little-endian u16, low byte first.
@@ -124,11 +141,11 @@ const u16 = (hexStr, off) => ({ lo: hexStr.substr(off * 2, 2), hi: hexStr.substr
 function renderMath(hexStr) {
   const d = u16(hexStr, 10), e = u16(hexStr, 8);
   const distLine = d.v === 0xffff
-    ? `bytes 10–11: <b>${d.lo} ${d.hi}</b> → 0x${(d.hi + d.lo).toUpperCase()} = 65535, the “no echo” marker`
-    : `bytes 10–11: <b>${d.lo} ${d.hi}</b> → swap (little-endian) → 0x${(d.hi + d.lo).toUpperCase()} → <b>${d.v}</b> ${VALUE.units}`;
-  const echoLine = `bytes 8–9: <b>${e.lo} ${e.hi}</b> → 0x${(e.hi + e.lo).toUpperCase()} → ${e.v} µs` +
-    (e.v && VALUE.name === 'distance' ? ` × 0.1715 mm/µs = ${Math.round(e.v * 0.1715)} mm` : '');
-  $('#bytemath').innerHTML = distLine + '<br>' + echoLine;
+    ? ['bytes 10–11: ', el('b', `${d.lo} ${d.hi}`), ` → 0x${(d.hi + d.lo).toUpperCase()} = 65535, the “no echo” marker`]
+    : ['bytes 10–11: ', el('b', `${d.lo} ${d.hi}`), ` → swap (little-endian) → 0x${(d.hi + d.lo).toUpperCase()} → `, el('b', String(d.v)), ` ${VALUE.units}`];
+  const echoLine = ['bytes 8–9: ', el('b', `${e.lo} ${e.hi}`), ` → 0x${(e.hi + e.lo).toUpperCase()} → ${e.v} µs` +
+    (e.v && VALUE.name === 'distance' ? ` × 0.1715 mm/µs = ${Math.round(e.v * 0.1715)} mm` : '')];
+  $('#bytemath').replaceChildren(...distLine, document.createElement('br'), ...echoLine);
 }
 
 // ---- stats + link ----
@@ -136,7 +153,8 @@ function setLink(up) { const el = $('#link'); el.textContent = up ? 'LINK UP' : 
 
 function onLine(obj) {
   if (obj.t === 'hello') {
-    log(`[bridge] channel ${obj.channel}, proto ${obj.proto ?? 1}${obj.simulated ? ' (sim)' : ''}\n`);
+    log(`[bridge] channel ${obj.channel}, proto ${obj.proto ?? 1}${obj.simulated ? ' (sim)' : ''}${obj.ap ? ', wifi ap ' + obj.ap : ''}\n`);
+    if (obj.ap === 'open') log('[warn] the bridge broadcasts an OPEN Wi-Fi access point (telemetry-br). Reinstall with a password from the Firmware tab unless that is the point of the demo.\n');
     if (!(obj.proto >= 2)) log('[warn] older bridge firmware (no magic/node filter). Reinstall it from the Firmware tab.\n');
     applyCfg(obj);
     const v = ident.get();
@@ -162,7 +180,7 @@ function onLine(obj) {
   const mm = valid ? f.dist_mm : null;
 
   data.push(mm); dataCount++; while (data.length > MAXPTS) data.shift();
-  logger.push('samples', [new Date().toISOString(), obj.seq, mm, f.echo_us, valid ? 1 : 0, obj.rssi, obj.gap || 0, obj.hex || '']);
+  logger.push('samples', [new Date().toISOString(), obj.seq, mm, f.echo_us, valid ? 1 : 0, obj.rssi, obj.gap || 0, isPayloadHex(obj.hex) ? obj.hex : '']);
   drawChart();
   drawBar(valid ? mm : (lastValid ?? 0), valid);
   if (valid) lastValid = mm;
@@ -172,12 +190,12 @@ function onLine(obj) {
   $('#distcm').textContent = valid ? (VALUE.units === 'mm' ? (mm / 10).toFixed(1) + ' cm' : VALUE.units) : badCrc ? 'bad CRC, ignored' : 'no echo';
   $('#echo').textContent = f.echo_us ?? '—';
   $('#distnum').classList.toggle('bad', !valid);
-  if (obj.hex) { renderBytes(obj.hex, 'dist_mm'); renderMath(obj.hex); }
+  if (isPayloadHex(obj.hex)) { renderBytes(obj.hex, 'dist_mm'); renderMath(obj.hex); }
   $('#dropout').hidden = valid;
 }
 
 // ---- controls ----
-function setStatus(t, c) { if (!c && logger.recording) logger.stop(); paintLog(logger); $('#status').textContent = t; $('#status').className = c ? 'ok' : ''; $('#connect').disabled = c; $('#sim').disabled = c; $('#disconnect').disabled = !c; if (!c) $('#identline').textContent = ''; }
+function setStatus(t, c) { if (!c && logger.recording) logger.stop(); paintLog(logger); $('#status').textContent = t; $('#status').className = c ? 'ok' : ''; $('#connect').disabled = c; $('#sim').disabled = c; $('#disconnect').disabled = !c; if (!c) { $('#identline').textContent = ''; $('#identline').classList.remove('warn'); } }
 
 async function start(useSim) {
   simulated = useSim;
@@ -216,6 +234,7 @@ initViews(
 );
 initInstall({
   ident,
+  ap: createApSetting({ secure: $('#fwApSecure'), password: $('#fwApPassword'), regen: $('#fwApNew'), note: $('#fwApNote') }),
   installBridge: $('#fwInstallBridge'), installSensor: $('#fwInstallSensor'), status: $('#fwStatus'), bar: $('#fwBar'), log: $('#fwLog'), noRepl: $('#fwNoRepl'),
   cpFile: $('#cpFile'), cpLoad: $('#cpLoad'), cpName: $('#cpName'), cpFlash: $('#cpFlash'),
 }, { releaseSerial: async () => { if (bridge && !simulated) await stop(); } });

@@ -3,7 +3,7 @@
 /*
  * presenter.js — one button for the projector.
  *
- * Presenter mode toggles `presenter` on <body>. The stylesheet (Part 1) then
+ * Presenter mode toggles `presenter` on <body>. css/style.css then
  * hides anything marked data-presenter="hide" (the serial log, settings,
  * doc tabs), enlarges anything marked data-presenter="hero" (the main chart
  * and the headline numbers), and bumps the base font. Everything keeps

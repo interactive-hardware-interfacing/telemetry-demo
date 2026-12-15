@@ -39,7 +39,11 @@ The page does it. Open the **Firmware** tab, plug in a XIAO ESP32-C3, click
 the board, reboots it, and waits for the firmware's first line.
 
 Both files are installed with the page's **magic byte** and **node ID** (the
-first byte of every frame, and the sender's id). On the instrument the same two
+first byte of every frame, and the sender's id), and a **Wi-Fi password** for
+the access point each board starts to pin its channel. The password is random
+and on by default; untick it to install an open access point when the demo is
+about why that's a bad idea. The new `code.py` is written beside the old one
+and only swapped in once its size and CRC check out. On the instrument the same two
 values are the bridge's filter: frames that don't match are ignored and
 counted. Neither board needs a library.
 
@@ -56,7 +60,7 @@ pick it on the Firmware tab, click **Flash CircuitPython**. That path uses
 |---|---|
 | `index.html`, `css/`, `js/app.js` | The page: instrument, plus Hardware / Firmware / About views (`js/views.js`). |
 | `js/bridge.js`, `js/sim.js` | Web Serial reader for the bridge's line-JSON, and a simulator that waves a hand. |
-| `js/install.js`, `js/device/` | The Firmware tab: CircuitPython raw REPL over Web Serial (write, verify, reboot). |
+| `js/install.js`, `js/device/`, `js/wifi-ap.js` | The Firmware tab: CircuitPython raw REPL over Web Serial (write, verify, swap, reboot), and the Wi-Fi password setting. |
 | `flasher/` | CircuitPython flashing for a bare board (esptool-js). Apache-2.0, see `LICENSES.md`. |
 | `firmware/bridge/code.py`, `firmware/sensor/code.py` | One CircuitPython file per role. |
 | `tests/`, `.github/workflows/check.yml` | Automated checks; see [Checks](#checks). |
@@ -91,8 +95,10 @@ deploy is separate). None of it needs a board:
 
 | check | runs |
 |---|---|
-| page files | `node tests/check_imports.mjs`: every module parses, every relative import exists, every `$('#id')` is in `index.html`, every stylesheet and font file is in the repo, nothing loads from another site |
-| firmware | `python tests/firmware_test.py`: the bridge and two sensor firmware run together against a simulated ESP-NOW radio (`tests/airsim.py`, CircuitPython modules mocked) and the test checks what the bridge prints: echo time to distance, no-echo dropouts, 10 Hz rate, the node filter |
+| page files | `node tests/check_imports.mjs`: every module in `js/` and `flasher/` parses, every relative import exists, every `$('#id')` is in `index.html`, every stylesheet and font file is in the repo, nothing loads from another site, and the vendored esptool-js matches its recorded hash |
+| settings | `node tests/settings_test.mjs`: hostile values in localStorage can't reach `code.py`; the Wi-Fi password line is always one valid Python string |
+| file write | `node tests/repl_write_test.mjs`: the installer's write/verify/swap Python runs against a stand-in board; a write that dies or arrives corrupted leaves the old `code.py` |
+| firmware | `python tests/firmware_test.py`: the bridge and two sensor firmware run together against a simulated ESP-NOW radio (`tests/airsim.py`, CircuitPython modules mocked) and the test checks what the bridge prints: echo time to distance, no-echo dropouts, 10 Hz rate, the node and magic filters, gap counting on a lossy radio, bad-CRC frames, open vs WPA2 access point |
 | page | `python tests/page_test.py`: opens the page in headless Chrome, runs the simulator and clicks through it; fails on any script or console error or any request to another site (`pip install playwright` to run it yourself) |
 
 The hardware test is still you and the boards.
@@ -103,6 +109,6 @@ Chrome or Edge on a laptop/desktop. The simulator works anywhere.
 
 ## License
 
-GPL-2.0 (see [`LICENSE`](LICENSE)), except `flasher/`, which is Apache-2.0
-because it bundles esptool-js — see [`LICENSES.md`](LICENSES.md).
+GPL-3.0 (see [`LICENSE`](LICENSE)), except `flasher/`, which keeps
+Apache-2.0 like the esptool-js it bundles — see [`LICENSES.md`](LICENSES.md).
 Maintained by [LC Linkous](https://github.com/LC-Linkous).

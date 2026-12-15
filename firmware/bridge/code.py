@@ -11,6 +11,11 @@
 #   MAGIC <0-255>
 #   NODE <0-255>       0 = any node
 #
+# Wi-Fi: the channel is pinned by a soft access point (see the note in the
+# sensor firmware). AP_PASSWORD "" makes it an OPEN network; the Firmware tab
+# sets a random WPA2 password unless you choose the open option. The hello /
+# cfg lines report which ("ap": "wpa2" | "open").
+#
 # Swapped the sensor? Change VALUE_NAME / VALUE_UNITS / VALUE_MAX below; the
 # page takes its labels and chart range from the hello / cfg lines.
 
@@ -32,10 +37,21 @@ MSG_TYPE = 0x30
 VALUE_NAME = "distance"
 VALUE_UNITS = "mm"
 VALUE_MAX = 4000       # the HC-SR04 tops out around 4 m
+AP_PASSWORD = ""       # "" = open AP; the Firmware tab sets this
+
+def start_ap(ssid):
+    """Pin the channel with a soft AP: WPA2 with AP_PASSWORD, open without. Returns "wpa2" or "open"."""
+    if AP_PASSWORD:
+        wifi.radio.start_ap(ssid=ssid, password=AP_PASSWORD, channel=CHANNEL,
+                            authmode=(wifi.AuthMode.WPA2, wifi.AuthMode.PSK))
+        return "wpa2"
+    wifi.radio.start_ap(ssid=ssid, channel=CHANNEL)
+    return "open"
 
 wifi.radio.enabled = True
+AP_MODE = "none"
 try:
-    wifi.radio.start_ap(ssid="telemetry-br", channel=CHANNEL)
+    AP_MODE = start_ap("telemetry-br")
 except Exception as ex:
     print("warning: could not pin channel", CHANNEL, "-", ex)
 
@@ -47,7 +63,7 @@ def emit(obj):
 
 def cfg(t="cfg"):
     emit({"t": t, "role": "bridge", "proto": PROTO, "channel": CHANNEL, "magic": MAGIC, "node": NODE_ID,
-          "value": {"name": VALUE_NAME, "units": VALUE_UNITS, "max": VALUE_MAX}})
+          "ap": AP_MODE, "value": {"name": VALUE_NAME, "units": VALUE_UNITS, "max": VALUE_MAX}})
 
 cfg("hello")
 
@@ -94,7 +110,8 @@ last_seq = None
 last_rx = time.monotonic_ns() // 1_000_000
 idle_sent = False
 ignored = 0
-next_stats = time.monotonic() + 2
+STATS_NS = 2_000_000_000
+next_stats = time.monotonic_ns() + STATS_NS
 line = ""
 
 while True:
@@ -111,11 +128,14 @@ while True:
                 last_rx = now
                 seq = fields["seq"]
                 gap = 0
-                if last_seq is not None:
-                    gap = (seq - last_seq - 1) & 0xFFFFFFFF
-                    if gap > 1000:
-                        gap = 0
-                last_seq = seq
+                # A frame that failed its CRC has an untrustworthy seq: report it,
+                # but don't let it move the gap counter.
+                if crc_ok:
+                    if last_seq is not None:
+                        gap = (seq - last_seq - 1) & 0xFFFFFFFF
+                        if gap > 1000:
+                            gap = 0
+                    last_seq = seq
                 emit({
                     "t": "pkt", "seq": seq, "mac": binascii.hexlify(bytes(p.mac)).decode(),
                     "rssi": p.rssi, "len": len(msg), "hex": binascii.hexlify(msg).decode(),
@@ -125,12 +145,14 @@ while True:
     if (now - last_rx) > IDLE_MS and not idle_sent:
         emit({"t": "idle", "ms": now})
         idle_sent = True
-    if time.monotonic() >= next_stats:
-        next_stats = time.monotonic() + 2
+    if time.monotonic_ns() >= next_stats:
+        next_stats = time.monotonic_ns() + STATS_NS
         emit({"t": "stats", "ignored": ignored, "overflow": e.read_failure})
 
     while supervisor.runtime.serial_bytes_available:
         c = sys.stdin.read(1)
+        if not c:
+            break
         if c in "\r\n":
             if line.strip():
                 command(line.strip())

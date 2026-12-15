@@ -45,7 +45,7 @@ export class SimBridge {
     this._s = setInterval(() => this._emit({ t: 'stats', ignored: this.ignored, overflow: 0 }), 2000);
     return true;
   }
-  _cfg(t) { return { t, role: 'bridge', proto: 2, channel: 6, magic: this.magic, node: this.node, value: { name: 'distance', units: 'mm', max: 4000 }, simulated: true }; }
+  _cfg(t) { return { t, role: 'bridge', proto: 2, channel: 6, magic: this.magic, node: this.node, ap: 'wpa2', value: { name: 'distance', units: 'mm', max: 4000 }, simulated: true }; }
   _emit(o) { if (!this.connected) return; this.onRaw(JSON.stringify(o) + '\n'); this.onLine(o); }
 
   _tick() {

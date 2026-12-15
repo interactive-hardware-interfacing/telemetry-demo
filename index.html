@@ -7,7 +7,7 @@
 <meta name="description" content="Send an ultrasonic distance reading between two XIAO ESP32-C3 boards and watch the number and the raw bytes that carried it, live over Web Serial.">
 <link rel="stylesheet" href="fonts/fonts.css">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="css/style.css?v=0.3.0">
+<link rel="stylesheet" href="css/style.css?v=0.4.0">
 </head>
 <body>
 <div class="wrap">
@@ -181,7 +181,7 @@
     <li><strong>ECHO must go through the level shifter.</strong> Skipping it feeds 5 V into a 3.3 V pin.</li>
     <li>HC-SR04 is flaky on soft or angled surfaces; a flat hand or a book reads best.</li>
     <li>If the antenna is loose you’ll see LINK LOST. Check the u.FL first.</li>
-    <li>Both boards pin channel 6; keep them matched.</li>
+    <li>Both boards pin channel 6 by starting a small Wi-Fi access point on it (<code>telemetry-tx</code>, <code>telemetry-br</code>); keep them matched. The Firmware tab gives those a password unless you choose an open one.</li>
     <li>If you add wiring of your own, keep anything tied to ground at power-up off D0, D8 (SCK) and D9 (MISO): on the ESP32-C3 they are boot-strapping pins.</li>
     <li>A board that won’t take firmware: hold <strong>BOOT</strong> (B), tap <strong>RESET</strong> (R), release BOOT, then try again.</li>
   </ul>
@@ -211,6 +211,12 @@
       <input id="fwNode" class="identin" value="1" spellcheck="false" autocomplete="off">
       <span class="tag">Same as the instrument’s filter. Neither board needs a library.</span>
     </div>
+    <div class="fwrow aprow">
+      <label class="inline"><input type="checkbox" id="fwApSecure" checked> Password-protect the boards’ Wi-Fi access point</label>
+      <input id="fwApPassword" class="appass" maxlength="63" spellcheck="false" autocomplete="off" aria-label="Access point password">
+      <button id="fwApNew" class="small" type="button">New password</button>
+    </div>
+    <p id="fwApNote" class="note apnote"></p>
     <div class="fwrow">
       <button id="fwInstallBridge" class="primary">Install bridge</button>
       <button id="fwInstallSensor" class="primary">Install sensor</button>
@@ -236,7 +242,7 @@
   <details>
     <summary>Doing it by hand instead</summary>
     <ul>
-      <li><strong>Thonny:</strong> Tools → Options → Interpreter → <em>CircuitPython (generic)</em>, pick the port, open <code>firmware/bridge/code.py</code> or <code>firmware/sensor/code.py</code>, then File → Save as… → <em>CircuitPython device</em>, name it <code>code.py</code>. Set <code>MAGIC</code> and <code>NODE_ID</code> at the top of each to the kit’s values. No libraries needed.</li>
+      <li><strong>Thonny:</strong> Tools → Options → Interpreter → <em>CircuitPython (generic)</em>, pick the port, open <code>firmware/bridge/code.py</code> or <code>firmware/sensor/code.py</code>, then File → Save as… → <em>CircuitPython device</em>, name it <code>code.py</code>. Set <code>MAGIC</code> and <code>NODE_ID</code> at the top of each to the kit’s values, and <code>AP_PASSWORD</code> to 8–63 characters (or <code>""</code> for an open access point). No libraries needed.</li>
       <li><strong>CircuitPython from a terminal:</strong> <code>pip install esptool</code>, then <code>esptool.py --chip esp32c3 --port COMn erase_flash</code> and <code>esptool.py --chip esp32c3 --port COMn write_flash 0x0 adafruit-circuitpython-seeed_xiao_esp32c3-en_US-&lt;version&gt;.bin</code>.</li>
       <li>The REPL exchange the page uses is written out in <a href="https://github.com/interactive-hardware-interfacing/telemetry-demo/blob/main/PROTOCOL.md">PROTOCOL.md</a>.</li>
     </ul>
@@ -289,19 +295,19 @@
     <tr><td><code>PROTOCOL.md</code>, <code>wiring/</code></td><td>The serial contract and the hookup.</td></tr>
   </table>
   <p class="tag">Part of <a href="https://interactive-hardware-interfacing.github.io/">Interactive Hardware Interfacing</a>.
-    GPL-2.0, except <code>flasher/</code> (Apache-2.0) — see <a href="https://github.com/interactive-hardware-interfacing/telemetry-demo/blob/main/LICENSES.md">LICENSES.md</a>.</p>
+    GPL-3.0, except <code>flasher/</code> (Apache-2.0) — see <a href="https://github.com/interactive-hardware-interfacing/telemetry-demo/blob/main/LICENSES.md">LICENSES.md</a>.</p>
 </section>
 
 <footer>
-  Wireless Telemetry v0.3.0 · Last updated 2026-11-27 · Part of
+  Wireless Telemetry v0.4.0 · Last updated 2026-12-15 · Part of
   <a href="https://interactive-hardware-interfacing.github.io/">Interactive Hardware Interfacing</a>.
   Works in Chrome and Edge via Web Serial.
-  <a href="https://github.com/interactive-hardware-interfacing/telemetry-demo/blob/main/LICENSE">GPL-2.0</a>, except
+  <a href="https://github.com/interactive-hardware-interfacing/telemetry-demo/blob/main/LICENSE">GPL-3.0</a>, except
   <a href="https://github.com/interactive-hardware-interfacing/telemetry-demo/blob/main/LICENSES.md">flasher/</a>.
   Maintained by <a href="https://github.com/LC-Linkous">LC Linkous</a>.
 </footer>
 
 </div>
-<script type="module" src="js/app.js?v=0.3.0"></script>
+<script type="module" src="js/app.js?v=0.4.0"></script>
 </body>
 </html>

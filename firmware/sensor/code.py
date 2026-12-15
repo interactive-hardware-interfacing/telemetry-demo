@@ -29,6 +29,13 @@
 #   off 10 2B  dist_mm   u16   distance (mm); 0xFFFF if no echo
 #   off 12 4B  crc32     u32   CRC32 of bytes 0..11
 #
+# Wi-Fi: ESP-NOW needs both boards on the same channel, and the simplest way
+# to pin it in CircuitPython is to start a soft access point on that channel.
+# That AP is a real Wi-Fi network anyone nearby can see. With AP_PASSWORD set
+# (8-63 characters, the Firmware tab fills in a random one) it is WPA2; with
+# AP_PASSWORD = "" it is OPEN, which the Firmware tab offers on purpose for
+# showing why an open network is a bad default.
+#
 # To swap sensors (photoresistor, pot, TMP36) change read_sensor() to return
 # (raw, value) and keep the payload the same; then set VALUE_NAME /
 # VALUE_UNITS / VALUE_MAX in the bridge firmware so the page labels it.
@@ -50,10 +57,26 @@ CHANNEL = 6
 RATE_HZ = 10
 MM_PER_US = 0.1715         # speed of sound 343 m/s, halved for the round trip
 MAX_ECHO_US = 25000        # ~4.3 m; longer means no echo (the sensor gives up near 38 ms)
+AP_PASSWORD = ""           # "" = open AP; the Firmware tab sets this (see the Wi-Fi note above)
+
+PERIOD_NS = 1_000_000_000 // RATE_HZ
+ECHO_TIMEOUT_NS = 60_000_000
+
+
+def start_ap(ssid):
+    """Pin the channel with a soft AP: WPA2 with AP_PASSWORD, open without. Returns "wpa2" or "open"."""
+    if AP_PASSWORD:
+        wifi.radio.start_ap(ssid=ssid, password=AP_PASSWORD, channel=CHANNEL,
+                            authmode=(wifi.AuthMode.WPA2, wifi.AuthMode.PSK))
+        return "wpa2"
+    wifi.radio.start_ap(ssid=ssid, channel=CHANNEL)
+    return "open"
+
 
 wifi.radio.enabled = True
+ap_mode = "none"
 try:
-    wifi.radio.start_ap(ssid="telemetry-tx", channel=CHANNEL)
+    ap_mode = start_ap("telemetry-tx")
 except Exception as ex:
     print("warning: could not pin channel", CHANNEL, "-", ex)
 
@@ -75,9 +98,9 @@ def read_sensor():
     time.sleep(0.00001)
     trig.value = False
     echo.resume()
-    t0 = time.monotonic()
+    t0 = time.monotonic_ns()           # integer ns: float monotonic() loses precision after hours of uptime
     while not echo:
-        if time.monotonic() - t0 > 0.06:
+        if time.monotonic_ns() - t0 > ECHO_TIMEOUT_NS:
             echo.pause()
             return 0, None                  # nothing at all: wiring, or no sensor
     echo.pause()
@@ -92,9 +115,11 @@ peer = espnow.Peer(mac=BROADCAST, channel=CHANNEL)
 e.peers.append(peer)
 
 seq = 0
-print("sensor node ready on channel %d, magic 0x%02X node %d" % (CHANNEL, MAGIC, NODE_ID))
+print("sensor node ready on channel %d, magic 0x%02X node %d, wifi ap %s" % (CHANNEL, MAGIC, NODE_ID, ap_mode))
+if ap_mode == "open":
+    print("warning: the channel-pinning access point telemetry-tx is OPEN (no password)")
 
-next_send = time.monotonic()
+next_send = time.monotonic_ns()
 while True:
     echo_us, dist_mm = read_sensor()
     dmm = 0xFFFF if dist_mm is None or dist_mm > 0xFFFE else dist_mm
@@ -108,5 +133,7 @@ while True:
         print("send error:", ex)
     seq += 1
     # A steady rate whether the echo came back in 1 ms or timed out at 60.
-    next_send = max(next_send + 1.0 / RATE_HZ, time.monotonic())
-    time.sleep(max(0, next_send - time.monotonic()))
+    # Integer nanoseconds: with float monotonic() the 0.1 s step is lost to
+    # rounding after a few days of uptime and the sensor sends flat out.
+    next_send = max(next_send + PERIOD_NS, time.monotonic_ns())
+    time.sleep(max(0, next_send - time.monotonic_ns()) / 1e9)
