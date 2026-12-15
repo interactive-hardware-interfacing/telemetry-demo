@@ -1,7 +1,7 @@
 name: Checks
 
-# Actions are pinned to commit SHAs (the tag is in the comment); Dependabot
-# or a manual bump keeps them current.
+# Actions are pinned to commit SHAs (the tag is in the comment); bump them
+# by hand when you want newer versions.
 #
 # Runs on every push and pull request. The Pages deploy (pages.yml) is
 # separate and unchanged; this only tells you whether the page and the
